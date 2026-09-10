@@ -359,13 +359,23 @@ class XuNumberHeadingsPlugin extends Plugin {
         })
       );
       // 外部修改触发：vault.modify 直接写盘不经编辑器缓冲区（如大纲插件拖拽改层级），
-      // editor-change 不触发；metadataCache.changed 在文件重新解析后必触发。
+      // editor-change 不触发；且拖拽时活动视图是侧边栏（getActiveViewOfType 为 null），
+      // 故用 vault "modify"（同步必触发）+ 遍历叶子按 path 匹配。
       // 防环：applyNumberingInEditor 文本无变化不替换，幂等收敛。
       this.registerEvent(
-        this.app.metadataCache.on("changed", (file) => {
-          const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-          if (!view || !view.file || view.file.path !== file.path) return;
-          this.scheduleAutoNumber(view.editor, view);
+        this.app.vault.on("modify", (file) => {
+          if (!(file instanceof TFile) || file.extension !== "md") return;
+          const active = this.app.workspace.getActiveViewOfType(MarkdownView);
+          if (active && active.file && active.file.path === file.path) {
+            this.scheduleAutoNumber(active.editor, active);
+            return;
+          }
+          this.app.workspace.iterateAllLeaves((leaf) => {
+            const v = leaf.view;
+            if (v instanceof MarkdownView && v.file && v.file.path === file.path && v.editor) {
+              this.scheduleAutoNumber(v.editor, v);
+            }
+          });
         })
       );
     });
@@ -434,14 +444,20 @@ class XuNumberHeadingsPlugin extends Plugin {
     if (prev) clearTimeout(prev);
     const timer = setTimeout(() => {
       this._autoTimers.delete(path);
-      this.runAutoNumber(editor, view);
+      this.runAutoNumber(editor, view, path);
     }, this.settings.autoDelay);
     this._autoTimers.set(path, timer);
   }
 
-  runAutoNumber(editor, view) {
+  runAutoNumber(editor, view, expectedPath) {
     if (this._numberingBusy) return;
-    if (this.app.workspace.getActiveViewOfType(MarkdownView) !== view) return;
+    if (!view || !view.file || !editor) return;
+    if (expectedPath !== undefined) {
+      // 调度时锁定的 path：执行时文档已切换则放弃（防误编其他文档）
+      if (view.file.path !== expectedPath) return;
+    } else if (this.app.workspace.getActiveViewOfType(MarkdownView) !== view) {
+      return;
+    }
     const fmCfg = parseFrontmatterConfig(this.readFrontmatterRaw(view.file));
     if (fmCfg.off) return; // 单篇 off 豁免
     const cfg = resolveConfig(this.settings, fmCfg);
