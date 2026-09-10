@@ -1,0 +1,8 @@
+/* XU Number Headings — 所有 class 加前缀 xu-nh- */
+
+/* 设置面板说明文字 */
+.xu-nh-desc {
+  margin: 0 0 8px 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
