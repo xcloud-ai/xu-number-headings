@@ -358,6 +358,16 @@ class XuNumberHeadingsPlugin extends Plugin {
           }
         })
       );
+      // 外部修改触发：vault.modify 直接写盘不经编辑器缓冲区（如大纲插件拖拽改层级），
+      // editor-change 不触发；metadataCache.changed 在文件重新解析后必触发。
+      // 防环：applyNumberingInEditor 文本无变化不替换，幂等收敛。
+      this.registerEvent(
+        this.app.metadataCache.on("changed", (file) => {
+          const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+          if (!view || !view.file || view.file.path !== file.path) return;
+          this.scheduleAutoNumber(view.editor, view);
+        })
+      );
     });
 
     this.addSettingTab(new NumberHeadingsSettingTab(this.app, this));
