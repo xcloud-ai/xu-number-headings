@@ -1,7 +1,7 @@
-{
+﻿{
   "id": "xu-number-headings",
   "name": "XU Number Headings",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "minAppVersion": "1.4.0",
   "description": "标题编号：为标题生成多级数字编号，层级区间可选，支持 frontmatter 按文档覆盖与自动重新编号.",
   "author": "旭说",
