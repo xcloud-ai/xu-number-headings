@@ -28,17 +28,14 @@ jobs:
             manifest.json
             styles.css
 
-      - name: Create Release & upload assets
-        uses: softprops/action-gh-release@v3
+      # 官方模式: 建 draft release 上传资产, publish 后 GitHub 重建资产-attestation 关联
+      - name: Create release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: ${{ github.ref_name }}
-          draft: false
-          prerelease: false
-          generate_release_notes: true
-          files: |
-            main.js
-            manifest.json
-            styles.css
+        run: |
+          tag="${GITHUB_REF#refs/tags/}"
+          gh release create "$tag" \
+            --title="$tag" \
+            --draft \
+            --generate-notes \
+            main.js manifest.json styles.css
