@@ -53,7 +53,9 @@ const I18N = {
     setting_start_at: "起始编号",
     setting_start_at_desc: "首个编号层级的起始值",
     setting_auto_delay: "自动编号延迟",
-    setting_auto_delay_desc: "编辑或打开文档后，延迟该时长再执行自动编号（平衡流畅度与实时性）",
+    setting_auto_delay_desc: "编辑或外部修改文档后，延迟该时长再执行自动编号（平衡流畅度与实时性）",
+    setting_open_delay: "打开文档延迟",
+    setting_open_delay_desc: "打开文档后延迟该时长再执行首次编号扫描（拉开与打开瞬间多插件初始化的间隔，避免卡顿）",
     delay_ms: "{n} 秒",
     // Settings - github
     setting_github: "使用文档",
@@ -96,7 +98,9 @@ const I18N = {
     setting_start_at: "Start at",
     setting_start_at_desc: "Starting value of the first numbered level",
     setting_auto_delay: "Auto-number delay",
-    setting_auto_delay_desc: "After editing or opening a document, wait this long before renumbering (balances smoothness and freshness)",
+    setting_auto_delay_desc: "After editing or external changes, wait this long before renumbering (balances smoothness and freshness)",
+    setting_open_delay: "Open-document delay",
+    setting_open_delay_desc: "After opening a document, wait this long before the first numbering scan (avoids competing with plugin initialization at open time)",
     delay_ms: "{n}s",
     // Settings - github
     setting_github: "Documentation",
@@ -122,7 +126,8 @@ const DEFAULT_SETTINGS = {
   maxLevel: 6, // 结束层级（区间连贯，min <= max）
   separator: ".", // "." | ":" | "-" | "—" | ")"
   startAt: 1, // 首个编号层级起始值
-  autoDelay: 2000, // auto 防抖延迟 ms
+  autoDelay: 2000, // auto 防抖延迟 ms（编辑 / 外部修改）
+  openDelay: 3000, // 打开文档后首次编号扫描延迟 ms（避开打开瞬间多插件初始化）
 };
 
 // ================================================================
@@ -340,7 +345,7 @@ class XuNumberHeadingsPlugin extends Plugin {
       // 启用 / 重载时对当前已打开文档补一次调度（否则无 file-open / editor-change 永不触发）
       const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
       if (activeView && activeView.file && activeView.editor) {
-        this.scheduleAutoNumber(activeView.editor, activeView);
+        this.scheduleAutoNumber(activeView.editor, activeView, this.settings.openDelay);
       }
       // 编辑触发：防抖后按 frontmatter 授权自动编号
       this.registerEvent(
@@ -348,13 +353,13 @@ class XuNumberHeadingsPlugin extends Plugin {
           this.scheduleAutoNumber(editor, view);
         })
       );
-      // 打开文档触发：渲染完成后由防抖统一调度（资源就绪后执行）
+      // 打开文档触发：防抖用 openDelay（默认 3s），避开打开瞬间多插件初始化的争用
       this.registerEvent(
         this.app.workspace.on("file-open", (file) => {
           if (!file) return;
           const view = this.app.workspace.getActiveViewOfType(MarkdownView);
           if (view && view.file && view.file.path === file.path) {
-            this.scheduleAutoNumber(view.editor, view);
+            this.scheduleAutoNumber(view.editor, view, this.settings.openDelay);
           }
         })
       );
@@ -437,7 +442,7 @@ class XuNumberHeadingsPlugin extends Plugin {
   }
 
   // auto 编号调度：编辑 / 打开文档后按延迟自动编号，frontmatter 写 off 可对单篇豁免
-  scheduleAutoNumber(editor, view) {
+  scheduleAutoNumber(editor, view, delay) {
     if (!view || !view.file || !editor) return;
     const path = view.file.path;
     const prev = this._autoTimers.get(path);
@@ -445,7 +450,7 @@ class XuNumberHeadingsPlugin extends Plugin {
     const timer = setTimeout(() => {
       this._autoTimers.delete(path);
       this.runAutoNumber(editor, view, path);
-    }, this.settings.autoDelay);
+    }, delay === undefined ? this.settings.autoDelay : delay);
     this._autoTimers.set(path, timer);
   }
 
@@ -635,6 +640,15 @@ class NumberHeadingsSettingTab extends PluginSettingTab {
       }
       dd.setValue(String(this.plugin.settings.autoDelay)).onChange(async (v) => {
         this.plugin.settings.autoDelay = parseInt(v, 10);
+        await this.plugin.saveSettings();
+      });
+    });
+    new Setting(containerEl).setName(t("setting_open_delay")).setDesc(t("setting_open_delay_desc")).addDropdown((dd) => {
+      for (const ms of [1000, 2000, 3000, 5000]) {
+        dd.addOption(String(ms), t("delay_ms", { n: String(ms / 1000) }));
+      }
+      dd.setValue(String(this.plugin.settings.openDelay)).onChange(async (v) => {
+        this.plugin.settings.openDelay = parseInt(v, 10);
         await this.plugin.saveSettings();
       });
     });
