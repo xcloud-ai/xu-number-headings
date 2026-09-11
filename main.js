@@ -585,8 +585,8 @@ class NumberHeadingsSettingTab extends PluginSettingTab {
     const t = (k, p) => this.plugin.t(k, p);
     containerEl.empty();
 
-    // 标准头：英文名（中文名）+ 描述
-    containerEl.createEl("h2", { text: t("setting_title") });
+    // 标准头：英文名（中文名）+ 描述（官方要求 setHeading，禁止直接创建 h2/h3）
+    new Setting(containerEl).setName(t("setting_title")).setHeading();
     containerEl.createDiv({ cls: "xu-nh-desc", text: t("setting_header_desc") });
 
     new Setting(containerEl).setName(t("setting_language")).setDesc(t("setting_language_desc")).addDropdown((dd) => {
@@ -597,7 +597,7 @@ class NumberHeadingsSettingTab extends PluginSettingTab {
       });
     });
 
-    containerEl.createEl("h3", { text: t("sec_style") });
+    new Setting(containerEl).setName(t("sec_style")).setHeading();
     const styleDesc = containerEl.createEl("p", { text: t("style_desc") });
     styleDesc.addClass("xu-nh-desc");
 
