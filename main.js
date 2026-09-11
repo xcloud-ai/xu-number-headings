@@ -33,8 +33,9 @@ const I18N = {
     cmd_number: "编号所有标题",
     cmd_remove: "移除所有编号",
     cmd_save_fm: "保存设置到 frontmatter",
-    // Settings - title
-    setting_title: "标题编号",
+    // Settings - standard header
+    setting_title: "XU Number Headings（标题编号）",
+    setting_header_desc: "为标题生成多级数字编号（1.1.1），层级区间可选，支持 frontmatter 按文档覆盖与自动重新编号。",
     // Settings - language switcher
     setting_language: "界面语言",
     setting_language_desc: "选择设置面板的显示语言",
@@ -58,9 +59,9 @@ const I18N = {
     setting_open_delay_desc: "打开文档后延迟该时长再执行首次编号扫描（拉开与打开瞬间多插件初始化的间隔，避免卡顿）",
     delay_ms: "{n} 秒",
     // Settings - github
-    setting_github: "使用文档",
-    setting_github_desc: "在 GitHub 查看完整使用说明",
-    btn_github: "打开 GitHub",
+    setting_docs: "使用文档",
+    setting_docs_desc: "在 GitHub 查看完整使用说明",
+    btn_github: "GitHub",
     // Settings - reset
     setting_reset: "恢复默认设置",
     setting_reset_desc: "将所有设置恢复为默认值（界面语言选择会被保留）",
@@ -103,9 +104,9 @@ const I18N = {
     setting_open_delay_desc: "After opening a document, wait this long before the first numbering scan (avoids competing with plugin initialization at open time)",
     delay_ms: "{n}s",
     // Settings - github
-    setting_github: "Documentation",
-    setting_github_desc: "View the full manual on GitHub",
-    btn_github: "Open GitHub",
+    setting_docs: "Documentation",
+    setting_docs_desc: "View the full manual on GitHub",
+    btn_github: "GitHub",
     // Settings - reset
     setting_reset: "Reset to defaults",
     setting_reset_desc: "Restore all settings to default values (UI language choice is preserved)",
@@ -584,6 +585,10 @@ class NumberHeadingsSettingTab extends PluginSettingTab {
     const t = (k, p) => this.plugin.t(k, p);
     containerEl.empty();
 
+    // 标准头：英文名（中文名）+ 描述
+    containerEl.createEl("h2", { text: t("setting_title") });
+    containerEl.createDiv({ cls: "xu-nh-desc", text: t("setting_header_desc") });
+
     new Setting(containerEl).setName(t("setting_language")).setDesc(t("setting_language_desc")).addDropdown((dd) => {
       dd.addOption("zh", t("lang_zh")).addOption("en", t("lang_en")).setValue(this.plugin.settings.language).onChange(async (v) => {
         this.plugin.settings.language = v;
@@ -653,9 +658,10 @@ class NumberHeadingsSettingTab extends PluginSettingTab {
       });
     });
 
+    containerEl.createEl("hr", { cls: "xu-nh-divider" });
     new Setting(containerEl)
-      .setName(t("setting_github"))
-      .setDesc(t("setting_github_desc"))
+      .setName(t("setting_docs"))
+      .setDesc(t("setting_docs_desc"))
       .addButton((btn) => btn.setButtonText(t("btn_github")).onClick(() => window.open(GITHUB_URL)));
 
     new Setting(containerEl).setName(t("setting_reset")).setDesc(t("setting_reset_desc")).addButton((btn) =>
