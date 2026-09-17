@@ -17,7 +17,7 @@
  *
  * 双语 UI（中文 / 英文），可在设置面板顶部切换界面语言。
  */
-const { Plugin, Notice, PluginSettingTab, Setting, MarkdownView } = require("obsidian");
+const { Plugin, Notice, PluginSettingTab, Setting, MarkdownView, TFile } = require("obsidian");
 
 const PLUGIN_ID = "xu-number-headings";
 const GITHUB_URL = "https://github.com/xcloud-ai/xu-number-headings";
@@ -257,16 +257,17 @@ function resolveConfig(settings, fmCfg) {
   return cfg;
 }
 
-// 依据生效样式集构造「旧编号前缀」正则：^(token)(.token)*(sep)?\s+
-function buildPrefixRegex(cfg) {
-  const classes = [];
-  if (cfg.primaryStyle === "1" || cfg.subStyle === "1") classes.push("\\d{1,4}");
-  if (cfg.primaryStyle === "A" || cfg.subStyle === "A") classes.push("[A-Z]{1,3}");
-  if (cfg.primaryStyle === "I" || cfg.subStyle === "I") classes.push("[IVXLCDM]{1,8}");
-  if (classes.length === 0) classes.push("\\d{1,4}");
-  const token = "(?:" + classes.join("|") + ")";
-  const sep = cfg.separator.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp("^(" + token + "(?:\\." + token + ")*)" + sep + "\\s+");
+// 构造「旧编号前缀」宽松剥离正则（与当前样式配置无关的并集）：
+//   token = 数字 / 大写字母 / 罗马数字；token 间分隔符 [.、:：]；尾部分隔符 [.、:：)．—-]（多级编号可省）
+//   兼容社区 number-headings 插件迁移的 "1.1 标题"（多级编号无尾分隔符）写法
+//   歧义控制：编号后必须紧跟空白才剥离；单 token 且无尾部分隔符（如 "2024 年鉴"）不剥
+//   样式 / 分隔符配置只影响写入的新编号，剥离始终识别所有常见旧格式
+function buildStripRegex() {
+  const token = "(?:\\d{1,4}|[A-Z]{1,3}|[IVXLCDM]{1,8})";
+  const innerSep = "[.、:：]";
+  const tailSep = "[.、:：)．—-]";
+  const multi = token + "(?:" + innerSep + token + ")+"; // ≥2 级编号，尾分隔符可省
+  return new RegExp("^(?:" + multi + tailSep + "?|" + token + tailSep + ")\\s+");
 }
 
 // 编号前缀 → 文本（token 间固定 "."，尾部接 separator + 空格）
@@ -309,6 +310,7 @@ class XuNumberHeadingsPlugin extends Plugin {
     // auto 防抖状态：file.path -> timer
     this._autoTimers = new Map();
     this._numberingBusy = false;
+    this._selfWrite = null; // 自写标记 { path, at }：防止事务写回自触发新一轮调度
 
     this.addCommand({
       id: "number-headings",
@@ -371,22 +373,35 @@ class XuNumberHeadingsPlugin extends Plugin {
       this.registerEvent(
         this.app.vault.on("modify", (file) => {
           if (!(file instanceof TFile) || file.extension !== "md") return;
-          const active = this.app.workspace.getActiveViewOfType(MarkdownView);
-          if (active && active.file && active.file.path === file.path) {
-            this.scheduleAutoNumber(active.editor, active);
-            return;
-          }
-          this.app.workspace.iterateAllLeaves((leaf) => {
-            const v = leaf.view;
-            if (v instanceof MarkdownView && v.file && v.file.path === file.path && v.editor) {
-              this.scheduleAutoNumber(v.editor, v);
-            }
-          });
+          // 外部写盘（如大纲插件拖拽走 vault.modify）：走磁盘路径重编号（防抖 2s）——
+          // 阅读模式下隐藏编辑器的事务写回既不更新预览也不落盘，且其缓冲不随外部写盘同步；
+          // 仅 source 模式才有"未保存用户输入"需保护（缓冲落后时轮询等待），preview 直接调度
+          const handle = (attempt = 0) => {
+            this.app.vault.cachedRead(file).then((disk) => {
+              const view = this.findOpenViewFor(file);
+              const isSource = !!view && !!view.getMode && view.getMode() === "source";
+              if (view && isSource && view.editor && view.editor.getValue() !== disk) {
+                // 编辑模式缓冲落后磁盘 = 用户未保存输入，不基于旧缓冲写回；等保存后再触发
+                if (attempt < 6) setTimeout(() => handle(attempt + 1), 500);
+                return;
+              }
+              this.scheduleDiskRenumber(file);
+            }).catch(() => {});
+          };
+          handle();
         })
       );
     });
 
     this.addSettingTab(new NumberHeadingsSettingTab(this.app, this));
+  }
+
+  onunload() {
+    // 清空所有 auto 防抖定时器，防止插件卸载 / 重载后残留定时器仍触发编号
+    if (this._autoTimers) {
+      for (const timer of this._autoTimers.values()) clearTimeout(timer);
+      this._autoTimers.clear();
+    }
   }
 
   t(key, params) {
@@ -442,10 +457,62 @@ class XuNumberHeadingsPlugin extends Plugin {
     }
   }
 
+  // 按路径找打开的 MarkdownView（活动视图优先，其次遍历叶子）
+  findOpenViewFor(file) {
+    const active = this.app.workspace.getActiveViewOfType(MarkdownView);
+    if (active && active.file && active.file.path === file.path) return active;
+    let found = null;
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      if (!found && leaf.view && leaf.view instanceof MarkdownView &&
+          leaf.view.file && leaf.view.file.path === file.path) found = leaf.view;
+    });
+    return found;
+  }
+
+  // 磁盘重编号调度：与编辑器调度共用同一 timer 池（按 path 去重，后到者重置），
+  // 遵守 autoDelay 静默期——连续操作不断顺延，停止操作 2s 后才执行
+  scheduleDiskRenumber(file) {
+    const path = file.path;
+    const prev = this._autoTimers.get(path);
+    if (prev) clearTimeout(prev);
+    const timer = setTimeout(async () => {
+      this._autoTimers.delete(path);
+      // 执行时重读最新磁盘内容（等待期间外部可能又写盘）
+      try {
+        const cur = await this.app.vault.cachedRead(file);
+        await this.runDiskRenumber(file, cur);
+      } catch (e) { /* 静默，下次 modify 再触发 */ }
+    }, this.settings.autoDelay);
+    this._autoTimers.set(path, timer);
+  }
+
+  // 磁盘重编号：基于 cachedRead 内容计算，有变化才 vault.process 原子写回
+  // （幂等收敛：写回再触发 modify，重算无变化即停，最多两轮）
+  async runDiskRenumber(file, disk) {
+    if (this._numberingBusy) return;
+    const fmCfg = parseFrontmatterConfig(this.readFrontmatterRaw(file));
+    if (fmCfg.off) return; // 单篇 off 豁免
+    const cfg = resolveConfig(this.settings, fmCfg);
+    const next = renumberText(disk, cfg);
+    if (next === disk) return;
+    this._numberingBusy = true;
+    try {
+      this._selfWrite = { path: file.path, at: Date.now() };
+      await this.app.vault.process(file, () => next);
+    } catch (e) {
+      // 写盘失败：保持静默，下次 modify 再触发
+    } finally {
+      this._numberingBusy = false;
+    }
+  }
+
   // auto 编号调度：编辑 / 打开文档后按延迟自动编号，frontmatter 写 off 可对单篇豁免
   scheduleAutoNumber(editor, view, delay) {
     if (!view || !view.file || !editor) return;
     const path = view.file.path;
+    // 防自触发轮：runAutoNumber 事务写回会同步触发 editor-change，
+    // 同一路径 50ms 窗口内的再次调度直接跳过（用户正常编辑不受影响）
+    if (this._selfWrite && this._selfWrite.path === path && Date.now() - this._selfWrite.at < 50) return;
     const prev = this._autoTimers.get(path);
     if (prev) clearTimeout(prev);
     const timer = setTimeout(() => {
@@ -469,6 +536,8 @@ class XuNumberHeadingsPlugin extends Plugin {
     const cfg = resolveConfig(this.settings, fmCfg);
     this._numberingBusy = true;
     try {
+      // 写回前记录自写时间戳：事务触发的 editor-change 落在 50ms 窗口内，调度时会被跳过
+      this._selfWrite = { path: view.file.path, at: Date.now() };
       applyNumberingInEditor(editor, cfg);
     } finally {
       this._numberingBusy = false;
@@ -485,10 +554,24 @@ class XuNumberHeadingsPlugin extends Plugin {
 // ================================================================
 
 // 扫描编辑器中层级区间内的标题行：[{ line, level, text }]
+// 跳过 frontmatter 区间（首个 --- 到闭合 ---，含闭合行；未闭合则按普通文档处理），
+// 防止 minLevel=1 时 frontmatter 内的 "# 注释" 被误编号；
+// 维护围栏代码块状态（``` / ~~~ 开头的行切换，可带语言标注与缩进），围栏内标题不收集
 function collectHeadingLines(editor, cfg) {
   const lines = [];
-  for (let i = 0; i < editor.lineCount(); i++) {
-    const m = editor.getLine(i).match(/^(#{1,6})\s+(.*)$/);
+  const total = editor.lineCount();
+  let start = 0;
+  if (total > 0 && editor.getLine(0).trim() === "---") {
+    for (let j = 1; j < total; j++) {
+      if (editor.getLine(j).trim() === "---") { start = j + 1; break; }
+    }
+  }
+  let inFence = false;
+  for (let i = start; i < total; i++) {
+    const raw = editor.getLine(i);
+    if (/^\s*(```|~~~)/.test(raw)) { inFence = !inFence; continue; }
+    if (inFence) continue;
+    const m = raw.match(/^(#{1,6})\s+(.*)$/);
     if (!m) continue;
     const level = m[1].length;
     if (level < cfg.minLevel || level > cfg.maxLevel) continue;
@@ -525,7 +608,7 @@ function applyNumberingInEditor(editor, cfg) {
   const headings = collectHeadingLines(editor, cfg);
   if (headings.length === 0) return { count: 0 };
   const prefixes = computePrefixes(headings, cfg);
-  const prefixRe = buildPrefixRegex(cfg);
+  const prefixRe = buildStripRegex();
   const changes = [];
   for (let i = 0; i < headings.length; i++) {
     const h = headings[i];
@@ -546,17 +629,43 @@ function applyNumberingInEditor(editor, cfg) {
   return { count: changes.length };
 }
 
+// 磁盘重编号纯函数：外部写盘路径用——不依赖编辑器（阅读模式下编辑器事务
+// 不更新预览也不落盘），用轻量适配器复用 collectHeadingLines 的扫描规则
+function renumberText(text, cfg) {
+  const arr = text.split("\n");
+  const adapter = { lineCount: () => arr.length, getLine: (i) => arr[i] };
+  const headings = collectHeadingLines(adapter, cfg);
+  if (headings.length === 0) return text;
+  const prefixes = computePrefixes(headings, cfg);
+  const prefixRe = buildStripRegex();
+  let changed = false;
+  for (let i = 0; i < headings.length; i++) {
+    const h = headings[i];
+    const lineText = arr[h.line];
+    const hash = lineText.match(/^#{1,6}/)[0];
+    const stripped = h.text.replace(prefixRe, "");
+    const newText = hash + " " + prefixes[i] + cfg.separator + " " + stripped;
+    if (newText === lineText) continue;
+    arr[h.line] = newText;
+    changed = true;
+  }
+  return changed ? arr.join("\n") : text;
+}
+
 // 移除编号：单事务提交；前缀不匹配的标题跳过并继续（不中断整批）
 function removeNumberingInEditor(editor, cfg) {
   const headings = collectHeadingLines(editor, cfg);
   if (headings.length === 0) return { count: 0 };
-  const prefixRe = buildPrefixRegex(cfg);
+  const prefixRe = buildStripRegex();
   const changes = [];
   for (const h of headings) {
     const lineText = editor.getLine(h.line);
     const m = h.text.match(prefixRe);
     if (!m) continue; // 无编号前缀，跳过
-    const newText = lineText.replace(prefixRe, "");
+    // h.text 是去掉 "# " 后的标题文本：剥离须在其上进行，再用 hash 重建整行
+    // （对含 "## " 前缀的整行做 ^ 锚定替换永远不匹配，原实现因此失效）
+    const hash = lineText.match(/^#{1,6}/)[0];
+    const newText = hash + " " + h.text.replace(prefixRe, "");
     if (newText === lineText) continue;
     changes.push({
       from: { line: h.line, ch: 0 },
@@ -678,4 +787,4 @@ class NumberHeadingsSettingTab extends PluginSettingTab {
 
 module.exports = XuNumberHeadingsPlugin;
 // 纯函数导出（供 Node 单测；不影响 Obsidian 以 default 形式加载插件类）
-module.exports.__pure = { romanize, deromanize, toLetter, fromLetter, formatValue, parseStyleString, parseFrontmatterConfig, resolveConfig, buildPrefixRegex, prefixFromStack, computePrefixes, previewNumbering };
+module.exports.__pure = { romanize, deromanize, toLetter, fromLetter, formatValue, parseStyleString, parseFrontmatterConfig, resolveConfig, buildStripRegex, prefixFromStack, computePrefixes, previewNumbering };

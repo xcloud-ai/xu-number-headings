@@ -140,6 +140,14 @@ number headings: off
 - 编号核心纯函数实现，无第三方依赖，可独立单元测试
 - 兼容移动端（`isDesktopOnly: false`）
 
+## 已知限制
+
+- 旧编号剥离采用宽松匹配以兼容多种历史编号格式：若标题文字本身以「数字 / 字母 + 分隔符（`.` `:` 等）+ 空格」开头（如 `12: 30 的会议`、`2.0 升级指南`），执行「编号所有标题」或「移除所有编号」时该前缀可能被误识别为旧编号而剥除。此类文档可在 frontmatter 写 `number headings: off` 豁免。
+
+### Known Limitations
+
+- Old-prefix stripping uses lenient matching for compatibility with historical numbering formats: if a heading's text itself starts with "number / letter + separator (`.` `:` etc.) + space" (e.g. `12: 30 的会议` or `2.0 Release Notes`), running "Number all headings" or "Remove numbering" may misread that prefix as an old number and strip it. Add `number headings: off` to the document's frontmatter to opt out.
+
 ## 许可证
 
 MIT License - Copyright (c) 2026 旭说
