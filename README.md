@@ -1,4 +1,4 @@
-# XU Number Headings
+# 标题编号
 
 > [!NOTE] 中文说明
 > **标题编号**：为 Markdown 标题生成多级数字编号（1.1.1），层级区间连贯可选（默认 H2-H6），frontmatter 按文档覆盖全局设置，可自动重新编号。
@@ -29,18 +29,18 @@ Generate hierarchical numbers for Markdown headings (e.g. `1.1.1`) with a contig
 
 ## 安装
 
-### 方式一：从 Obsidian 社区目录安装(推荐)
+### 方式一：从 Obsidian 社区目录安装（推荐）
 
 1. 打开 Obsidian 设置 → 社区插件
-2. 点击"浏览"，搜索 "XU Number Headings"
-3. 点击"安装"，然后"启用"
+2. 点击「浏览」，搜索 "XU Number Headings"
+3. 点击「安装」，然后「启用」
 
 ### 方式二：手动安装
 
 1. 从 [最新 Release](https://github.com/xcloud-ai/xu-number-headings/releases) 下载 `main.js`、`manifest.json`、`styles.css` 三个文件
 2. 在 vault 中创建目录 `.obsidian/plugins/xu-number-headings/`
 3. 将三个文件放入该目录
-4. 打开 Obsidian 设置 → 社区插件，找到 "XU Number Headings" 并开启
+4. 打开 Obsidian 设置 → 社区插件，找到 XU Number Headings 并开启
 
 ### Installation
 
