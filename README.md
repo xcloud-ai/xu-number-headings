@@ -120,6 +120,14 @@ number headings: off
 | 自动编号延迟 | 编辑 / 打开文档后自动编号的防抖延迟（0.5 / 1 / 2 / 3 秒） |
 | 使用文档 | GitHub 仓库链接 |
 
+## 命令列表
+
+| 命令 | 作用 |
+|------|------|
+| 编号所有标题 | 按当前设置（或文档 frontmatter 覆盖）为层级区间内标题生成编号，重复执行先剥离旧编号再生成 |
+| 移除所有编号 | 清除所有匹配当前样式的编号前缀，标题文字保留 |
+| 保存设置到 frontmatter | 当前全局设置以紧凑格式写入本文档 frontmatter，此后本文档使用自己的配置 |
+
 ## 与社区插件 Number Headings 的差异
 
 本插件参考 [number-headings-obsidian](https://github.com/onlyafly/number-headings-obsidian) 的核心算法重写，主要差异：
