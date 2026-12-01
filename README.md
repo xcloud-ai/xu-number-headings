@@ -152,7 +152,8 @@ number headings: off
 ## 技术说明
 
 - `main.js` 为发布产物（esbuild 打包，CJS，external obsidian）
-- `main.ts` 为唯一构建源，修改后执行 `npm run build`（`tsc -noEmit` + esbuild）
+- `main.ts` 为唯一构建源；仓库只保留源码，构建需本地安装 `obsidian`、`esbuild`、`typescript`
+- 构建示例：`npx esbuild main.ts --bundle --external:obsidian --format=cjs --target=es2018 --minify --outfile=main.js`
 - 编号核心纯函数实现，无第三方运行时依赖，可独立单元测试
 - 兼容移动端（`isDesktopOnly: false`）
 
